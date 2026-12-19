@@ -45,12 +45,12 @@ TITLE Parking Lot Ticketing and Fee Calculator
     msg_ok_2 db ' issued. Assigned to Slot $'
     msg_dot db '.$'
 
-    err_full db 10, 13, '[ERR] Parking lot is full (10/10 slots occupied).$'
-    err_choice db 10, 13, '[ERR] Invalid menu choice!$'
-    err_ticketID db 10, 13, '[ERR] Ticket ID must be 1001-9999!$'
-    err_duplicate db 10, 13, '[ERR] Duplicate active Ticket ID!$'
-    err_type db 10, 13, '[ERR] Invalid type! Enter 1, 2, or 3.$'
-    err_hour db 10, 13, '[ERR] Invalid hour! Enter 0-23.$'
+    err_full db 10, 13, '[ERROR] Parking lot is full (10/10 slots occupied).$'
+    err_choice db 10, 13, '[ERROR] Invalid menu choice!$'
+    err_ticketID db 10, 13, '[ERROR] Ticket ID must be 1001-9999!$'
+    err_duplicate db 10, 13, '[ERROR] Duplicate active Ticket ID!$'
+    err_type db 10, 13, '[ERROR] Invalid type! Enter 1, 2, or 3.$'
+    err_hour db 10, 13, '[ERROR] Invalid hour! Enter 0-23.$'
     msg_stub db 10, 13, '[INFO] Feature coming in next step.$'
 
 .code

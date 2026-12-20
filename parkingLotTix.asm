@@ -71,12 +71,13 @@ endm
     minutes db ':00$'
     gap db '  $'
     exit_prompt db 13,10,'Enter Exit Hour (0-23): $'
+    receipt_hdr db 13,10,'=== PARKING CHECKOUT RECEIPT ===$'
     duration db 13,10,'Hours parked: $'
     rate_label db '  Rate per hour: $'
     base_label db 13,10,'Base fee: $'
     extra_label db '  Surcharge: $'
     total_label db 13,10,'Total payable (PHP): $'
-    released db 13,10,'[OK] Checked out. Slot released.$'
+    released db 13,10,'[OK] Slot vacated and revenue updated.$'
     report db 13,10,'=== DAILY SUMMARY ===',13,10,'Occupied: $'
     served db '/10  Vehicles served: $'
     bikes db 13,10,'Motorcycles: $'
@@ -431,6 +432,10 @@ price:
     call type_offset
     mul hourly_rates[bx]
     mov fee,ax
+    show receipt_hdr
+    ; Print the vehicle details with the bill before releasing the slot.
+    call display_slot
+    call type_offset
     show duration
     mov ax,hours
     call print_uint16
@@ -453,6 +458,15 @@ price:
     mov di,si
     shl di,1
     mov ticket_ids[di],0
+    mov veh_type[si],0
+    mov entry_hour[si],0
+    ; Clear only this slot's 12 plate characters and terminator.
+    call plate_offset
+    mov cx,13
+clear_plate:
+    mov plate_strs[di],'$'
+    inc di
+    loop clear_plate
     dec occupied_slots
     show released
     ret

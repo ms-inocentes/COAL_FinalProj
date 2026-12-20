@@ -53,6 +53,36 @@ TITLE Parking Lot Ticketing and Fee Calculator
     err_hour db 10, 13, '[ERROR] Invalid hour! Enter 0-23.$'
     msg_stub db 10, 13, '[INFO] Feature coming in next step.$'
 
+    ; Req #2: Exit & Fee Calculation
+    surcharge_amt equ 150
+    temp_exit db 0
+    temp_hours dw 0
+    temp_base dw 0
+    temp_surcharge dw 0
+    temp_total dw 0
+    is_overnight db 0
+
+    hdr_exit db 10, 13, 10, 13, '--- PROCESS VEHICLE EXIT & CHECKOUT ---$'
+    prompt_exit_tkt db 10, 13, 'Enter Active Ticket ID: $'
+    prompt_exit_hr db 10, 13, 'Enter Exit Hour (0-23): $'
+    err_not_found db 10, 13, '[ERROR] Ticket ID not found in active slots!$'
+
+    rcpt_hdr db 10, 13, 10, 13, '=== PARKING CHECKOUT RECEIPT ===$'
+    rcpt_slot db 10, 13, 'Slot Number      : Slot $'
+    rcpt_tkt db 10, 13, 'Ticket ID        : $'
+    rcpt_plate db 10, 13, 'Plate Number     : $'
+    rcpt_type db 10, 13, 'Vehicle Type     : $'
+    rcpt_hrs db 10, 13, 'Elapsed Hours    : $'
+    rcpt_hrs_unit db ' hr(s)$'
+    rcpt_base db 10, 13, 'Base Fee         : $'
+    rcpt_sur db 10, 13, 'Surcharge        : $'
+    rcpt_total db 10, 13, 'Total Fee Payable: $'
+    rcpt_done db 10, 13, '[OK] Slot vacated and revenue updated.$'
+
+    lbl_moto db 'Motorcycle (30/hr)$'
+    lbl_sedan db 'Sedan/Car (50/hr)$'
+    lbl_suv db 'SUV/Van (80/hr)$'
+
 .code
     mov ax, 03h
     int 10h
@@ -96,10 +126,10 @@ main_menu:
     mov ah, 01
     int 21h
 
-    cmp al, '1'
+   cmp al, '1'
     je do_entry
     cmp al, '2'
-    je do_stub
+    je do_exit
     cmp al, '3'
     je do_stub
     cmp al, '4'
@@ -122,6 +152,10 @@ do_stub:
 
 do_entry:
     call log_vehicle_entry
+    jmp main_menu
+
+do_exit:
+    call process_vehicle_exit
     jmp main_menu
 
 exit_prog:
@@ -316,6 +350,244 @@ show_ok:
     int 21h
     ret
 log_vehicle_entry endp
+
+; -----------------------------------------------------------------------------
+; REQ #2: PROCESS VEHICLE EXIT & FEE CALCULATION
+; -----------------------------------------------------------------------------
+process_vehicle_exit proc
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+
+    lea dx, hdr_exit
+    mov ah, 09
+    int 21h
+
+    ; Prompt for active Ticket ID
+    lea dx, prompt_exit_tkt
+    mov ah, 09
+    int 21h
+
+    call read_uint16
+    jc exit_tkt_not_found
+    cmp ax, 0
+    je exit_tkt_not_found
+
+    mov temp_ticket, ax
+
+    ; Search ticket_ids[0..9] for matching active Ticket ID
+    mov si, 0               ; Byte offset (idx * 2)
+    mov cx, 0               ; Slot index (0..9)
+exit_search_loop:
+    cmp ticket_ids[si], ax
+    je exit_tkt_found
+    add si, 2
+    inc cx
+    cmp cx, max_slots
+    jb exit_search_loop
+
+exit_tkt_not_found:
+    lea dx, err_not_found
+    mov ah, 09
+    int 21h
+    jmp exit_proc_done
+
+exit_tkt_found:
+    mov slot_idx, cx        ; Save slot index (0..9)
+
+    ; Snapshot vehicle type and entry hour
+    mov si, slot_idx
+    mov al, veh_type[si]
+    mov temp_type, al
+    mov al, entry_hour[si]
+    mov temp_hour, al
+
+    ; Prompt & validate Exit Hour (0-23)
+get_exit_hour:
+    lea dx, prompt_exit_hr
+    mov ah, 09
+    int 21h
+
+    call read_uint16
+    jc bad_exit_hour
+    cmp ax, 23
+    ja bad_exit_hour
+    mov temp_exit, al
+    jmp calc_elapsed
+
+bad_exit_hour:
+    lea dx, err_hour
+    mov ah, 09
+    int 21h
+    jmp get_exit_hour
+
+    ; Compute Elapsed Parking Hours (16-bit SUB, ADD, CMP)
+calc_elapsed:
+    mov is_overnight, 0
+    mov ah, 0
+    mov al, temp_exit       ; AX = Exit Hour
+    mov bh, 0
+    mov bl, temp_hour       ; BX = Entry Hour
+
+    cmp ax, bx
+    jb calc_overnight
+
+    ; Same-day: Hours = Exit - Entry (minimum 1 hour)
+    sub ax, bx
+    cmp ax, 0
+    jne store_elapsed
+    mov ax, 1
+    jmp store_elapsed
+
+calc_overnight:
+    ; Overnight: Hours = (24 - Entry) + Exit
+    mov is_overnight, 1
+    mov cx, 24
+    sub cx, bx              ; CX = 24 - Entry
+    add ax, cx              ; AX = (24 - Entry) + Exit
+
+store_elapsed:
+    mov temp_hours, ax
+
+    ; Base Fee = Elapsed Hours * hourly_rates[(veh_type - 1) * 2]
+    mov bh, 0
+    mov bl, temp_type
+    dec bx                  ; 0=Moto, 1=Sedan, 2=SUV
+    shl bx, 1               ; Word offset (0, 2, 4)
+    mov bx, hourly_rates[bx]
+    mov ax, temp_hours
+    mul bx                  ; DX:AX = Elapsed Hours * Hourly Rate
+    mov temp_base, ax
+
+    ; Surcharge = 150 if overnight OR elapsed hours > 8
+    mov temp_surcharge, 0
+    cmp is_overnight, 1
+    je apply_surcharge
+    cmp temp_hours, 8
+    jbe calc_total
+
+apply_surcharge:
+    mov temp_surcharge, surcharge_amt
+
+calc_total:
+    mov ax, temp_base
+    add ax, temp_surcharge
+    mov temp_total, ax
+
+    ; Display Checkout Receipt 
+    lea dx, rcpt_hdr
+    mov ah, 09
+    int 21h
+
+    lea dx, rcpt_slot
+    mov ah, 09
+    int 21h
+    mov ax, slot_idx
+    inc ax                  ; Display 1..10
+    call print_uint16
+
+    lea dx, rcpt_tkt
+    mov ah, 09
+    int 21h
+    mov ax, temp_ticket
+    call print_uint16
+
+    lea dx, rcpt_plate
+    mov ah, 09
+    int 21h
+    mov ax, slot_idx
+    mov bx, 12
+    mul bx                  ; AX = slot_idx * 12
+    lea dx, plate_strs
+    add dx, ax
+    mov ah, 09
+    int 21h
+
+    lea dx, rcpt_type
+    mov ah, 09
+    int 21h
+    cmp temp_type, 1
+    je prt_moto
+    cmp temp_type, 2
+    je prt_sedan
+    lea dx, lbl_suv
+    jmp prt_type_out
+prt_moto:
+    lea dx, lbl_moto
+    jmp prt_type_out
+prt_sedan:
+    lea dx, lbl_sedan
+prt_type_out:
+    mov ah, 09
+    int 21h
+
+    lea dx, rcpt_hrs
+    mov ah, 09
+    int 21h
+    mov ax, temp_hours
+    call print_uint16
+    lea dx, rcpt_hrs_unit
+    mov ah, 09
+    int 21h
+
+    lea dx, rcpt_base
+    mov ah, 09
+    int 21h
+    mov ax, temp_base
+    call print_uint16
+
+    lea dx, rcpt_sur
+    mov ah, 09
+    int 21h
+    mov ax, temp_surcharge
+    call print_uint16
+
+    lea dx, rcpt_total
+    mov ah, 09
+    int 21h
+    mov ax, temp_total
+    call print_uint16
+
+    ; Free Slot & Update Revenue 
+    mov si, slot_idx
+    mov veh_type[si], 0
+    mov entry_hour[si], 0
+
+    mov di, si
+    shl di, 1               ; DI = slot_idx * 2
+    mov ticket_ids[di], 0   ; Mark slot vacant
+
+    ; Clear 12-byte plate slice with '$'
+    mov ax, slot_idx
+    mov bx, 12
+    mul bx
+    mov di, ax
+    mov cx, 12
+exit_clear_plate:
+    mov plate_strs[di], '$'
+    inc di
+    loop exit_clear_plate
+
+    dec occupied_slots
+    mov ax, temp_total
+    add total_revenue, ax
+
+    lea dx, rcpt_done
+    mov ah, 09
+    int 21h
+
+exit_proc_done:
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+process_vehicle_exit endp
 
 ; Reads number into AX, sets CF=1 on error
 read_uint16 proc
